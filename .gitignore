@@ -1,0 +1,4 @@
+.env
+last_fetch.json
+__pycache__/
+*.pyc

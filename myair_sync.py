@@ -3,7 +3,9 @@
 ResMed myAir – daily CPAP sync to sleep-tracker API.
 Uses the unofficial (reverse-engineered) EU API.
 
-Environment variables:
+Configuration:
+    Copy .env.example to .env and fill in your values.
+
     MYAIR_EMAIL           ResMed myAir email address (required)
     MYAIR_PASSWORD        ResMed myAir password (required)
     SLEEP_TRACKER_URL     Sleep tracker API base URL, e.g. https://example.com/sleep-tracker (required)
@@ -13,18 +15,23 @@ Environment variables:
 Warning: This uses an undocumented API. ResMed may change its structure at any time without notice.
 
 Installation:
-    pip install requests
+    pip install requests python-dotenv
 
 Cron example (daily at 07:00):
     0 7 * * * /usr/bin/python3 /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
 """
 
+import json
 import logging
 import os
 import sys
 from datetime import datetime, date
+from pathlib import Path
 
 import requests
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
 
 # ── Logging ────────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -176,6 +183,10 @@ def main():
         sys.exit(1)
 
     log.info("Fetched %d records from myAir", len(raw_records))
+
+    debug_path = Path(__file__).parent / "last_fetch.json"
+    debug_path.write_text(json.dumps(raw_records, indent=2, default=str))
+    log.info("Raw records saved to %s", debug_path)
 
     synced = 0
     failed = 0
