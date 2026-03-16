@@ -62,13 +62,17 @@ The `.env` file is loaded automatically from the script directory, so no extra c
 
 ## MFA automation: Zapier + otp_receiver.cgi
 
-Email OTP delivery is automated via Gmail → Zapier → a CGI webhook:
+Email OTP delivery is automated via Gmail → Zapier → an FCGI webhook:
 
-1. **Trigger**: Gmail — new email matching `from:(resmed) subject:(code OR verify OR kirjaudu)`
-2. **Formatter**: Text → Extract Pattern → regex `\b(\d{6})\b` → first match
+1. **Trigger**: Email by Zapier — New Inbound Email
+2. **Formatter**: Formatter by Zapier – Text → Extract Pattern (from Body Plain) → regex `\b(\d{6})\b` → match all: false
 3. **Webhook**: POST to `https://yourserver.com/myair/otp_receiver.fcgi`
    - Body type: JSON
-   - Body: `{"code": "{{step2.output}}"}`
+   - Body: `{"code": "{{step2.output 0}}"}` (you may need to do a test run to see the outputs)
+  
+Once you have set Zapier up, configure an email rule in Gmail to forward all login code messages sent by MyAir to Zapier. 
+The target email address can be found in `Email by Zapier`’s tab `Configure`. 
+Gmail wants to verify the address by sending a link to click, you can find it in Zapier’s history.
 
 ### Deploying otp_receiver.fcgi (Dreamhost)
 
