@@ -1,25 +1,36 @@
-# myair_sync
+# myair-integration
 
-Fetches nightly CPAP data from the ResMed myAir API and syncs it to a [sleep-tracker](../sleep-tracker) instance. Runs as a cron job; re-posting is idempotent.
+Fetches nightly CPAP data from the ResMed myAir API and syncs it to a [sleep-tracker](../sleep-tracker) instance. Runs as a daily cron job; re-posting is idempotent.
 
 > **Warning:** Uses an undocumented, reverse-engineered EU API. ResMed may change its structure at any time without notice.
 
 ## How it works
 
-1. Authenticates with the myAir EU API
-2. Fetches the last N nights of CPAP records
-3. For each record, POSTs to `POST /api/entries` on your sleep-tracker instance
-4. The sleep tracker's COALESCE upsert merges CPAP fields into existing entries without overwriting manually-entered sleep, energy, or bedtime data
+```
+06:50 cron: myair_auth.py
+  │  Authenticates via Okta PKCE + email MFA
+  │  Sends OTP email → Gmail → Zapier → otp_receiver.cgi → /tmp/myair_otp.txt
+  │  Polls OTP file, verifies code, exchanges for access + refresh tokens
+  │  Writes token.json
+  │
+07:00 cron: myair_sync.py
+  │  Reads token.json (refreshes if expired)
+  │  Fetches last N nights of CPAP records via GraphQL
+  │  POSTs each record to /api/entries on your sleep-tracker instance
+  │  Dates are shifted +1 day (myAir dates by evening; sleep tracker by morning)
+```
+
+The sleep tracker's COALESCE upsert merges CPAP fields into existing entries without overwriting manually-entered sleep, energy, or bedtime data.
 
 ## Requirements
 
 ```bash
-pip install requests
+pip install -r requirements.txt
 ```
 
 ## Configuration
 
-All configuration is via environment variables:
+Copy `.env.example` to `.env` and fill in your values.
 
 | Variable | Required | Description |
 |---|---|---|
@@ -27,74 +38,78 @@ All configuration is via environment variables:
 | `MYAIR_PASSWORD` | yes | ResMed myAir password |
 | `SLEEP_TRACKER_URL` | yes | Sleep tracker base URL, e.g. `https://example.com/sleep-tracker` |
 | `SLEEP_TRACKER_API_KEY` | yes | API key sent as `X-API-Key` header |
+| `OTP_FILE` | no (default: `/tmp/myair_otp.txt`) | Path where `otp_receiver.cgi` writes the OTP |
 | `FETCH_DAYS` | no (default: 30) | Number of past days to fetch |
-
-## Running manually
-
-```bash
-export MYAIR_EMAIL="you@example.com"
-export MYAIR_PASSWORD="yourpassword"
-export SLEEP_TRACKER_URL="https://example.com/sleep-tracker"
-export SLEEP_TRACKER_API_KEY="your-api-key"
-
-python3 myair_sync.py
-```
-
-Exit code is 0 on success, 1 if any records failed to sync or required env vars are missing.
-
-## Cron setup
-
-Run daily at 07:00, logging to a file:
-
-```
-0 7 * * * /usr/bin/python3 /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
-```
-
-Log lines look like:
-
-```
-2026-03-15 07:00:03 INFO Login successful (https://eu.myair.resmed.com/api/v2/auth)
-2026-03-15 07:00:04 INFO Fetched 30 records from myAir
-2026-03-15 07:00:07 INFO 30 records synced, 0 failed
-```
-
-### Storing credentials for cron
-
-Option A — export from a file sourced by the cron environment:
-
-```bash
-# /etc/myair.env  (chmod 600, owned by cron user)
-export MYAIR_EMAIL="you@example.com"
-export MYAIR_PASSWORD="yourpassword"
-export SLEEP_TRACKER_URL="https://example.com/sleep-tracker"
-export SLEEP_TRACKER_API_KEY="your-api-key"
-```
-
-```cron
-0 7 * * * . /etc/myair.env && /usr/bin/python3 /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
-```
-
-Option B — inline in the crontab (less readable, but simple):
-
-```cron
-0 7 * * * MYAIR_EMAIL=you@example.com MYAIR_PASSWORD=secret SLEEP_TRACKER_URL=https://example.com/sleep-tracker SLEEP_TRACKER_API_KEY=key /usr/bin/python3 /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
-```
-
-## Fields synced
-
-| Field | Type | Description |
-|---|---|---|
-| `date` | `YYYY-MM-DD` | Night date (primary key) |
-| `usage_minutes` | float | CPAP usage in minutes |
-| `ahi` | float | Apnea-Hypopnea Index (events/hour) |
-| `mask_off_count` | int | Mask disconnection count |
-| `mask_leak_pct` | float | Mask leak (95th percentile) |
-| `sleep_score` | int | myAir overall score (0–100) |
-
-Fields missing from a given night's record are omitted from the POST payload, so the sleep tracker's existing values are preserved.
+| `MYAIR_COUNTRY` | no (default: `FI`) | Two-letter country code |
 
 ## Files
 
 | File | Description |
 |---|---|
-| `myair_sync.py` | Main sync script |
+| `myair_auth.py` | Authentication script — run before `myair_sync.py` |
+| `myair_sync.py` | Sync script — reads `token.json`, fetches and posts records |
+| `otp_receiver.fcgi` | FCGI webhook for Dreamhost — receives OTP from Zapier |
+| `token.json` | Access + refresh tokens (gitignored, written by `myair_auth.py`) |
+
+## Cron setup
+
+```cron
+50 6 * * *  /path/to/.venv/bin/python /path/to/myair_auth.py >> /var/log/myair_auth.log 2>&1
+ 0 7 * * *  /path/to/.venv/bin/python /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
+```
+
+The `.env` file is loaded automatically from the script directory, so no extra cron environment setup is needed.
+
+## MFA automation: Zapier + otp_receiver.cgi
+
+Email OTP delivery is automated via Gmail → Zapier → a CGI webhook:
+
+1. **Trigger**: Gmail — new email matching `from:(resmed) subject:(code OR verify OR kirjaudu)`
+2. **Formatter**: Text → Extract Pattern → regex `\b(\d{6})\b` → first match
+3. **Webhook**: POST to `https://yourserver.com/myair/otp_receiver.fcgi`
+   - Body type: JSON
+   - Body: `{"code": "{{step2.output}}"}`
+
+### Deploying otp_receiver.fcgi (Dreamhost)
+
+1. Upload `otp_receiver.fcgi` to your web directory (e.g. `~/example.com/myair/`)
+2. `chmod +x otp_receiver.fcgi`
+3. Add to `.htaccess` in that directory:
+   ```apache
+   Options +ExecCGI
+   AddHandler fcgid-script .fcgi
+   ```
+4. `OTP_FILE` is hardcoded to `/home/valter/tmp/myair_otp.txt` as the default — create the directory if needed: `mkdir -p ~/tmp`
+5. Test:
+   ```bash
+   curl -X POST -H "Content-Type: application/json" \
+        -d '{"code":"000000"}' \
+        https://yourserver.com/myair/otp_receiver.fcgi
+   ```
+   Expected response: `OK`
+
+## Fields synced
+
+| Field | Type | Description |
+|---|---|---|
+| `date` | `YYYY-MM-DD` | Morning date (shifted +1 day from myAir's evening date) |
+| `usage_minutes` | float | CPAP usage in minutes |
+| `time_in_bed` | float | CPAP usage in hours (`usage_minutes / 60`) |
+| `ahi` | float | Apnea-Hypopnea Index (events/hour) |
+| `mask_off_count` | int | Mask disconnection count |
+| `mask_leak_pct` | float | Mask leak (95th percentile) |
+| `sleep_score` | int | myAir overall score (0–100) |
+
+Fields missing from a given night's record are omitted from the POST payload, preserving any existing values in the sleep tracker.
+
+## Running manually
+
+```bash
+# Step 1: authenticate (enter OTP when prompted via Zapier)
+python myair_auth.py
+
+# Step 2: sync
+python myair_sync.py
+```
+
+Exit code is 0 on success, 1 if authentication fails, required env vars are missing, or any records failed to sync.

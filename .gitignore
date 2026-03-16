@@ -1,4 +1,5 @@
 .env
 last_fetch.json
+token.json
 __pycache__/
 *.pyc
