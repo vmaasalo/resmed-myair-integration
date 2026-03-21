@@ -223,7 +223,6 @@ def parse_record(raw: dict) -> dict | None:
         # so it aligns with the morning the user woke up (sleep tracker convention).
         "date":           str(d + timedelta(days=1)),
         "usage_minutes":  usage_minutes,
-        "time_in_bed":    round(usage_minutes / 60, 4) if usage_minutes is not None else None,
         "ahi":            raw.get("ahi"),
         "mask_off_count": raw.get("maskPairCount"),
         "mask_leak_pct":  raw.get("leakPercentile"),

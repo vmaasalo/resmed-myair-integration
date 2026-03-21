@@ -98,13 +98,12 @@ Gmail wants to verify the address by sending a link to click, you can find it in
 |---|---|---|
 | `date` | `YYYY-MM-DD` | Morning date (shifted +1 day from myAir's evening date) |
 | `usage_minutes` | float | CPAP usage in minutes |
-| `time_in_bed` | float | CPAP usage in hours (`usage_minutes / 60`) |
 | `ahi` | float | Apnea-Hypopnea Index (events/hour) |
 | `mask_off_count` | int | Mask disconnection count |
 | `mask_leak_pct` | float | Mask leak (95th percentile) |
 | `sleep_score` | int | myAir overall score (0–100) |
 
-Fields missing from a given night's record are omitted from the POST payload, preserving any existing values in the sleep tracker.
+Fields missing from a given night's record are omitted from the POST payload, preserving any existing values in the sleep tracker. `time_in_bed` is intentionally not synced — the sleep tracker derives it from `usage_minutes` as a fallback, so manually entered values are never overwritten.
 
 ## Running manually
 
