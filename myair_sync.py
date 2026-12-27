@@ -18,7 +18,7 @@ Warning: This uses an undocumented API. ResMed may change its structure at any t
 
 Cron example:
     50 6 * * * /path/to/.venv/bin/python /path/to/myair_auth.py >> /var/log/myair_auth.log 2>&1
-     0 7 * * * /path/to/.venv/bin/python /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
+     0 7,10 * * * /path/to/.venv/bin/python /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
 """
 
 import calendar
@@ -31,6 +31,7 @@ import time
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -50,6 +51,10 @@ OKTA_TOKEN_URL  = "https://id.resmed.eu/oauth2/aus2uznux2sYKTsEg417/v1/token"
 OKTA_CLIENT_ID  = "0oa2uz04d2Pks2NgR417"
 REDIRECT_URI    = "https://myair.resmed.eu"
 GRAPHQL_URL     = "https://graphql.hyperdrive.resmed.eu/graphql"
+
+# myAir stamps timeline events with the standard-time offset all year round,
+# so they must be converted to get correct wall-clock times in summer.
+LOCAL_TZ = ZoneInfo("Europe/Helsinki")
 
 TOKEN_FILE = Path(__file__).parent / "token.json"
 APPSYNC_API_KEY = "da2-o66oo6xdnfh5hlfuw5yw5g2dtm"
@@ -187,7 +192,7 @@ def _headers(token: str, country: str) -> dict:
 def fetch_mask_times(token: str, days: int, country: str) -> dict[str, dict]:
     """Return {myAir date: {maskOnTime, maskOffTime}} from the nightly timeline.
 
-    First maskOn and last maskOff of the night, as local HH:MM. Best effort:
+    First maskOn and last maskOff of the night, as Finnish HH:MM. Best effort:
     returns {} on failure so the other CPAP fields still sync.
     """
     today = date.today()
@@ -214,8 +219,9 @@ def fetch_mask_times(token: str, days: int, country: str) -> dict[str, dict]:
                 if event["eventType"] in times:
                     # Drop fractions: Python < 3.11 rejects e.g. "17.61"
                     stamp = re.sub(r"\.\d+", "", event["date"]).replace("Z", "+00:00")
-                    times[event["eventType"]].append(datetime.fromisoformat(stamp))
-            # Timestamps carry the local UTC offset, so HH:MM is already local time
+                    times[event["eventType"]].append(
+                        datetime.fromisoformat(stamp).astimezone(LOCAL_TZ)
+                    )
             result[night["date"]] = {
                 "maskOnTime":  min(times["maskOn"]).strftime("%H:%M") if times["maskOn"] else None,
                 "maskOffTime": max(times["maskOff"]).strftime("%H:%M") if times["maskOff"] else None,
