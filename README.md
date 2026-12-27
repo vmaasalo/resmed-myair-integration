@@ -102,8 +102,12 @@ Gmail wants to verify the address by sending a link to click, you can find it in
 | `mask_off_count` | int | Mask disconnection count |
 | `mask_leak_pct` | float | Mask leak (95th percentile) |
 | `sleep_score` | int | myAir overall score (0–100) |
+| `mask_on_time` | `HH:MM` | First mask-on of the night (local time), from the Nightly Timeline |
+| `mask_off_time` | `HH:MM` | Last mask-off of the night (local time), from the Nightly Timeline |
 
-Fields missing from a given night's record are omitted from the POST payload, preserving any existing values in the sleep tracker. `time_in_bed` is intentionally not synced — the sleep tracker derives it from `usage_minutes` as a fallback, so manually entered values are never overwritten.
+Fields missing from a given night's record are omitted from the POST payload, preserving any existing values in the sleep tracker. `time_in_bed` is intentionally not synced — the sleep tracker derives it from `usage_minutes` as a fallback, so manually entered values are never overwritten. Likewise `bedtime` is not synced — the sleep tracker falls back to `mask_on_time`.
+
+Mask times are best effort: if the timeline query fails, a warning is logged and the other fields still sync.
 
 ## Running manually
 

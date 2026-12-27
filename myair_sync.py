@@ -25,6 +25,7 @@ import calendar
 import json
 import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -64,6 +65,20 @@ query GetPatientSleepRecords($startMonth: AWSDate!, $endMonth: AWSDate!) {
         ahi
         maskPairCount
         leakPercentile
+      }
+    }
+  }
+}
+"""
+
+TIMELINE_QUERY = """
+query GetDailyTherapyData($startDate: AWSDate!, $endDate: AWSDate!) {
+  getPatientWrapper {
+    dailyTherapyData(startDate: $startDate, endDate: $endDate) {
+      date
+      therapyStatusEvents {
+        date
+        eventType
       }
     }
   }
@@ -151,9 +166,8 @@ def _month_ranges(days: int) -> list[tuple[str, str]]:
     return months
 
 
-def fetch_records(token: str, days: int, country: str) -> list[dict]:
-    """Fetch CPAP records for the last N days via GraphQL."""
-    headers = {
+def _headers(token: str, country: str) -> dict:
+    return {
         "Authorization":    f"Bearer {token}",
         "x-api-key":        APPSYNC_API_KEY,
         "Content-Type":     "application/json",
@@ -169,6 +183,52 @@ def fetch_records(token: str, days: int, country: str) -> list[dict]:
         "RMDProduct":       "myAir EU",
     }
 
+
+def fetch_mask_times(token: str, days: int, country: str) -> dict[str, dict]:
+    """Return {myAir date: {maskOnTime, maskOffTime}} from the nightly timeline.
+
+    First maskOn and last maskOff of the night, as local HH:MM. Best effort:
+    returns {} on failure so the other CPAP fields still sync.
+    """
+    today = date.today()
+    payload = {
+        "operationName": "GetDailyTherapyData",
+        "variables": {
+            "startDate": str(today - timedelta(days=days - 1)),
+            "endDate":   str(today),
+        },
+        "query": TIMELINE_QUERY,
+    }
+    try:
+        r = requests.post(GRAPHQL_URL, json=payload, headers=_headers(token, country), timeout=15)
+        r.raise_for_status()
+        data = r.json()
+        if data.get("errors"):
+            log.warning("Timeline GraphQL errors, skipping mask times: %s", data["errors"])
+            return {}
+
+        result = {}
+        for night in data["data"]["getPatientWrapper"]["dailyTherapyData"] or []:
+            times: dict[str, list[datetime]] = {"maskOn": [], "maskOff": []}
+            for event in night.get("therapyStatusEvents") or []:
+                if event["eventType"] in times:
+                    # Drop fractions: Python < 3.11 rejects e.g. "17.61"
+                    stamp = re.sub(r"\.\d+", "", event["date"]).replace("Z", "+00:00")
+                    times[event["eventType"]].append(datetime.fromisoformat(stamp))
+            # Timestamps carry the local UTC offset, so HH:MM is already local time
+            result[night["date"]] = {
+                "maskOnTime":  min(times["maskOn"]).strftime("%H:%M") if times["maskOn"] else None,
+                "maskOffTime": max(times["maskOff"]).strftime("%H:%M") if times["maskOff"] else None,
+            }
+        return result
+    except (requests.RequestException, KeyError, TypeError, ValueError) as e:
+        log.warning("Timeline fetch failed, skipping mask times: %s", e)
+        return {}
+
+
+def fetch_records(token: str, days: int, country: str) -> list[dict]:
+    """Fetch CPAP records for the last N days via GraphQL."""
+    headers = _headers(token, country)
     cutoff = str(date.today() - timedelta(days=days - 1))
     all_records = []
 
@@ -227,6 +287,8 @@ def parse_record(raw: dict) -> dict | None:
         "mask_off_count": raw.get("maskPairCount"),
         "mask_leak_pct":  raw.get("leakPercentile"),
         "sleep_score":    raw.get("sleepScore"),
+        "mask_on_time":   raw.get("maskOnTime"),
+        "mask_off_time":  raw.get("maskOffTime"),
     }
 
 
@@ -272,6 +334,10 @@ def main():
     if not raw_records:
         log.error("No records returned.")
         sys.exit(1)
+
+    mask_times = fetch_mask_times(token, fetch_days, country)
+    for raw in raw_records:
+        raw.update(mask_times.get(str(raw.get("startDate"))[:10], {}))
 
     log.info("Fetched %d records from myAir (within last %d days)", len(raw_records), fetch_days)
 
