@@ -18,7 +18,7 @@ Warning: This uses an undocumented API. ResMed may change its structure at any t
 
 Cron example:
     50 6 * * * /path/to/.venv/bin/python /path/to/myair_auth.py >> /var/log/myair_auth.log 2>&1
-     0 7,10 * * * /path/to/.venv/bin/python /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
+     0 7 * * * /path/to/.venv/bin/python /path/to/myair_sync.py >> /var/log/myair_sync.log 2>&1
 """
 
 import calendar
