@@ -79,7 +79,7 @@ Gmail wants to verify the address by sending a link to click, you can find it in
 ### Deploying otp_receiver.fcgi (Dreamhost)
 
 1. Upload `otp_receiver.fcgi` to your web directory (e.g. `~/example.com/myair/`)
-2. `chmod +x otp_receiver.fcgi`
+2. `chmod +x otp_receiver.fcgi`. The first line must point to a Python that has `flup` installed; the system Python does not.
 3. Add to `.htaccess` in that directory:
    ```apache
    Options +ExecCGI

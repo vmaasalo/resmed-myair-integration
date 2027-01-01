@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/home/valter/sleep-tracker/venv/bin/python3
 """
 FCGI webhook for Dreamhost shared hosting.
 Receives the Zapier POST with the 6-digit OTP and writes it to OTP_FILE.
